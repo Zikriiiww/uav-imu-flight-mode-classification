@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Local raw logs and temporary data (source .BIN is intentionally not committed)
+data/raw/*.bin
+data/raw/*.log
+data/interim/tmp/
+
+# Spark/Hadoop runtime
+metastore_db/
+derby.log
+spark-warehouse/
+*.crc
+
+# Generated ML artifacts: commit metrics, not bulky binary model directories
+artifacts/models/*
+!artifacts/models/.gitkeep

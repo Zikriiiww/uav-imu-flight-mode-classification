@@ -1,0 +1,5 @@
+event,timestamp_us,timestamp_s,evidence
+takeoff_mission_message,917562977,917.562977,Mission: 1 Takeoff
+is_flying_transition_on,919224830,919.22483,STAT.isFlying changed to 1
+touchdown_candidate,963025341,963.025341,"STAT.isFlying changed from 1 to 0; proxy only, physical touchdown not independently confirmed"
+disarm,975625178,975.625178,ARM.ArmState changed to 0
