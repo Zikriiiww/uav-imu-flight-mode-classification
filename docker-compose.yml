@@ -1,0 +1,148 @@
+services:
+
+  # ==========================================
+  # HADOOP NAMENODE
+  # ==========================================
+
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+
+    container_name: uav-imu-namenode
+
+    restart: unless-stopped
+
+    environment:
+      CLUSTER_NAME: ${CLUSTER_NAME}
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+      HDFS_CONF_dfs_replication: ${HDFS_REPLICATION}
+
+    ports:
+      - "9871:9870"
+
+    volumes:
+      - namenode_data:/hadoop/dfs/name
+
+    networks:
+      - uav-imu-network
+  # ==========================================
+  # HADOOP DATANODE
+  # ==========================================
+
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+
+    container_name: uav-imu-datanode
+
+    restart: unless-stopped
+
+    environment:
+      CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+
+      HDFS_CONF_dfs_replication: ${HDFS_REPLICATION}
+
+      SERVICE_PRECONDITION: "namenode:9870"
+
+    ports:
+      - "9865:9864"
+
+    volumes:
+      - datanode_data:/hadoop/dfs/data
+
+    depends_on:
+      - namenode
+
+    networks:
+      - uav-imu-network
+
+
+  # ==========================================
+  # SPARK MASTER
+  # ==========================================
+
+  spark-master:
+    image: apache/spark:3.5.6
+
+    container_name: uav-imu-spark-master
+
+    restart: unless-stopped
+
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - spark-master
+
+    environment:
+      SPARK_MASTER_HOST: ${SPARK_MASTER_HOST}
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+
+    ports:
+      - "8080:8080"
+      - "7077:7077"
+
+    volumes:
+      - ${PROJECT_DIR}:/workspace
+      - ./docker/hadoop:/opt/hadoop/etc/hadoop:ro
+      - ./docker/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+
+    depends_on:
+      - namenode
+
+    networks:
+      - uav-imu-network
+
+
+  # ==========================================
+  # SPARK WORKER
+  # ==========================================
+
+  spark-worker:
+    image: apache/spark:3.5.6
+
+    container_name: uav-imu-spark-worker
+
+    restart: unless-stopped
+
+    command:
+      - /opt/spark/bin/spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - --host
+      - spark-worker
+      - spark://spark-master:7077
+
+    environment:
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY}
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES}
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+
+    ports:
+      - "8081:8081"
+
+    volumes:
+      - ${PROJECT_DIR}:/workspace
+      - ./docker/hadoop:/opt/hadoop/etc/hadoop:ro
+      - ./docker/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+
+    depends_on:
+      - spark-master
+
+    networks:
+      - uav-imu-network
+
+
+# ==========================================
+# DOCKER NETWORK
+# ==========================================
+
+networks:
+  uav-imu-network:
+    driver: bridge
+
+
+# ==========================================
+# PERSISTENT VOLUMES
+# ==========================================
+
+volumes:
+  namenode_data:
+  datanode_data:
