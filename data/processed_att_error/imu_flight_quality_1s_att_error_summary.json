@@ -1,0 +1,45 @@
+{
+  "bin_file": "data/00000219.BIN",
+  "imu_csv": "data/processed/imu_full_all_instances.csv",
+  "out_dir": "data/processed_att_error",
+  "outputs": {
+    "att_decoded_csv": "data/processed_att_error/att_decoded.csv",
+    "labelled_csv": "data/processed_att_error/imu_flight_quality_1s_att_error.csv",
+    "excluded_csv": "data/processed_att_error/imu_flight_quality_1s_att_error_excluded_windows.csv"
+  },
+  "parameters": {
+    "window_seconds": 1.0,
+    "phases_evaluated": [
+      "AIRBORNE_WINDOW"
+    ],
+    "roll_err_threshold_deg": 15.0,
+    "pitch_err_threshold_deg": 6.0,
+    "max_des_roll_rate_dps": 10.0,
+    "max_des_pitch_rate_dps": 5.0,
+    "settle_seconds": 1.5,
+    "min_steady_samples": 5,
+    "min_samples_per_imu": 30,
+    "phase_purity": 0.8,
+    "expected_imus": 3
+  },
+  "counts": {
+    "att_rows_decoded": 33668,
+    "labelled_windows": 747,
+    "excluded_windows": 601,
+    "quality_label": {
+      "GOOD_FLIGHT": 742,
+      "BAD_FLIGHT": 5
+    },
+    "bad_reason": {
+      "NONE": 742,
+      "ROLL_ERROR": 3,
+      "PITCH_ERROR": 2
+    },
+    "excluded_reason": {
+      "TRANSIENT_COMMAND_ONLY": 545,
+      "PHASE_NOT_SELECTED": 54,
+      "PHASE_TRANSITION_WINDOW": 2
+    }
+  },
+  "leakage_note": "Columns prefixed with 'att_' were used to derive quality_label/binary_label and MUST be excluded from model input features (X). Train models on imu0_*, imu1_*, imu2_* features only."
+}
