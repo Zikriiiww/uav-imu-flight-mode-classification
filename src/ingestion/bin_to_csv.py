@@ -112,14 +112,16 @@ def asof_values(sample_times: np.ndarray, events: pd.DataFrame, time_col: str, v
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("bin_file", type=Path)
-    ap.add_argument("--out-dir", type=Path, default=Path("data/processed"))
-    ap.add_argument("--interim-dir", type=Path, default=Path("data/interim"))
+    ap.add_argument(
+    "--out-dir",
+    type=Path,
+    default=Path("data/processed")
+    )
     ap.add_argument("--flight-id", default=None, help="ID unik penerbangan/log; default: nama file BIN tanpa ekstensi")
     args = ap.parse_args()
     if not args.bin_file.exists():
         raise FileNotFoundError(args.bin_file)
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    args.interim_dir.mkdir(parents=True, exist_ok=True)
     flight_id = args.flight_id or args.bin_file.stem
 
     decoded, record_counts = decode_dataflash(args.bin_file)
@@ -143,9 +145,7 @@ def main() -> None:
     log_start = int(ts.min())
 
     # Save source event tables for traceability.
-    for name, frame in [("mode_events", mode), ("arm_events", arm), ("flight_status_events", stat), ("messages", msg)]:
-        if not frame.empty:
-            frame.to_csv(args.interim_dir / f"{name}.csv", index=False)
+
 
     mode_num = pd.to_numeric(pd.Series(asof_values(ts, mode, "TimeUS", "ModeNum")), errors="coerce")
     labels = mode_num.map(lambda x: MODE_MAP.get(int(x), f"MODE_{int(x)}") if pd.notna(x) else "UNKNOWN")
@@ -255,72 +255,64 @@ def main() -> None:
     full["accel_magnitude"] = np.sqrt(full.acc_x**2 + full.acc_y**2 + full.acc_z**2)
     full = full.sort_values(["timestamp_us", "imu_instance"]).reset_index(drop=True)
 
-    # Write primary and derived datasets.
-    full.to_csv(args.out_dir / "imu_full_all_instances.csv", index=False)
-    full[full.imu_instance == 0].to_csv(args.out_dir / "imu_instance_0.csv", index=False)
-    full[full.imu_instance == 1].to_csv(args.out_dir / "imu_instance_1.csv", index=False)
-    full[full.is_armed == 1].to_csv(args.out_dir / "imu_armed_periods_all_instances.csv", index=False)
-    full[(full.imu_instance == 0) & (full.is_armed == 1)].to_csv(args.out_dir / "imu_model_candidate_instance0_armed.csv", index=False)
-    focus = full[full.is_focus_flight == 1].copy()
-    focus.to_csv(args.out_dir / "imu_focus_flight_all_instances.csv", index=False)
-    focus[focus.imu_instance == 0].to_csv(args.out_dir / "imu_focus_flight_instance0.csv", index=False)
-    focus[(focus.imu_instance == 0)].to_csv(args.out_dir / "imu_model_candidate_instance0_focus.csv", index=False)
-    focus[focus.is_flying_stat == 1].to_csv(args.out_dir / "imu_focus_airborne_all_instances.csv", index=False)
-    crit = full[full.critical_window != "OUTSIDE_CRITICAL_WINDOWS"].copy()
-    crit.to_csv(args.out_dir / "imu_critical_windows_flight01.csv", index=False)
-    pd.DataFrame([{"start_timestamp_us": a, "end_timestamp_us": b, "duration_seconds": (b-a)/1e6} for a,b in arm_intervals]).to_csv(args.interim_dir / "armed_intervals.csv", index=False)
-    anchors = []
-    if takeoff_event:
-        anchors.append({"event":"takeoff_mission_message", "timestamp_us":takeoff_event[0], "timestamp_s":takeoff_event[0]/1e6, "evidence":takeoff_event[1]})
-    if flying_on:
-        anchors.append({"event":"is_flying_transition_on", "timestamp_us":flying_on, "timestamp_s":flying_on/1e6, "evidence":"STAT.isFlying changed to 1"})
-    if touchdown_candidate:
-        anchors.append({"event":"touchdown_candidate", "timestamp_us":touchdown_candidate, "timestamp_s":touchdown_candidate/1e6, "evidence":"STAT.isFlying changed from 1 to 0; proxy only, physical touchdown not independently confirmed"})
-    if focus_interval:
-        anchors.append({"event":"disarm", "timestamp_us":focus_interval[1], "timestamp_s":focus_interval[1]/1e6, "evidence":"ARM.ArmState changed to 0"})
-    pd.DataFrame(anchors).to_csv(args.interim_dir / "event_anchors_flight01.csv", index=False)
+        # ============================================================
+    # SAVE FULL FLIGHT DATASET
+    # ============================================================
 
-    summary = {
-        "source_file": args.bin_file.name,
-        "flight_id": flight_id,
-        "source_size_bytes": record_counts.pop("_source_bytes", None),
-        "dataflash_fmt_definitions": record_counts.pop("_fmt_definitions", None),
-        "record_counts_decoded": dict(record_counts),
-        "malformed_records_skipped": record_counts.get("_malformed_skipped", 0),
-        "firmware": firmware_name or "Not identified from MSG records",
-        "imu_records_total": int(len(full)),
-        "imu_instances": {str(k): int(v) for k,v in full.imu_instance.value_counts().sort_index().items()},
-        "timestamp_min_us": int(full.timestamp_us.min()),
-        "timestamp_max_us": int(full.timestamp_us.max()),
-        "timestamp_span_seconds": float((full.timestamp_us.max()-full.timestamp_us.min())/1e6),
-        "mode_label_counts_all_imu": {str(k): int(v) for k,v in full.mode_label.value_counts().items()},
-        "armed_imu_records_all_instances": int((full.is_armed == 1).sum()),
-        "model_candidate_instance0_armed_records": int(((full.imu_instance == 0) & (full.is_armed == 1)).sum()),
-        "focus_flight_records_all_instances": int((full.is_focus_flight == 1).sum()),
-        "focus_flight_records_instance0": int(((full.is_focus_flight == 1) & (full.imu_instance == 0)).sum()),
-        "focus_airborne_records_all_instances": int(((full.is_focus_flight == 1) & (full.is_flying_stat == 1)).sum()),
-        "focus_mode_distribution_instance0": {str(k): int(v) for k, v in focus[focus.imu_instance == 0].mode_label.value_counts().items()},
-        "armed_intervals": [{"start_us":a,"end_us":b,"duration_seconds":(b-a)/1e6} for a,b in arm_intervals],
-        "focus_armed_interval": ({"start_us":focus_interval[0],"end_us":focus_interval[1]} if focus_interval else None),
-        "takeoff_message_us": (takeoff_event[0] if takeoff_event else None),
-        "is_flying_on_us": flying_on,
-        "touchdown_candidate_us": touchdown_candidate,
-        "critical_window_counts": {str(k): int(v) for k,v in full.critical_window.value_counts().items()},
-        "touchdown_status": "CANDIDATE_ONLY_STAT_ISFLYING_1_TO_0" if touchdown_candidate else "NOT_FOUND",
-        "limitations": [
-            "Dataset berasal dari satu file log; belum cukup untuk menguji generalisasi lintas penerbangan.",
-            "STAT.isFlying 1->0 hanya kandidat touchdown, bukan bukti fisik touchdown yang terverifikasi.",
-            "IMU instance 0 dan 1 adalah stream sensor paralel; jangan dianggap sebagai dua penerbangan independen.",
-            "Label mode diwariskan dari event MODE terakhir pada atau sebelum timestamp IMU.",
-            "Pesan Mission: Takeoff merupakan anchor pesan log, bukan jaminan waktu fisik wheels-off.",
-        ],
-    }
-    pd.DataFrame([{"record_type": k, "records": v} for k, v in record_counts.items()
-                  if not k.startswith("_")]).sort_values("record_type").to_csv(
-                      args.out_dir / "record_type_counts.csv", index=False)
-    with open(args.out_dir / "dataset_summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
-    print(json.dumps({"imu_rows":len(full), "instance_counts":summary["imu_instances"], "mode_counts":summary["mode_label_counts_all_imu"], "critical_windows":summary["critical_window_counts"], "summary":str(args.out_dir/"dataset_summary.json")}, indent=2))
+    # Sort all IMU records by timestamp and instance
+    full = full.sort_values(
+        ["timestamp_us", "imu_instance"]
+    ).reset_index(drop=True)
+
+    # Output file
+    output_file = args.out_dir / "imu_full_flight.csv"
+
+    # Save only one complete flight dataset
+    full.to_csv(
+        output_file,
+        index=False
+    )
+
+    # ============================================================
+    # FINAL REPORT
+    # ============================================================
+
+    print("\n" + "=" * 60)
+    print("FULL UAV FLIGHT DATASET GENERATED")
+    print("=" * 60)
+
+    print(f"Flight ID       : {flight_id}")
+    print(f"Source File     : {args.bin_file.name}")
+    print(f"Total IMU Rows  : {len(full):,}")
+    print(f"Total Columns   : {len(full.columns)}")
+
+    print("\nIMU Instance Distribution:")
+    print(full["imu_instance"].value_counts().sort_index())
+
+    print("\nFlight Mode Distribution:")
+    print(full["mode_label"].value_counts())
+
+    print("\nFlight Period Distribution:")
+    print(full["flight_period"].value_counts())
+
+    print("\nCritical Window Distribution:")
+    print(full["critical_window"].value_counts())
+
+    print("\nDataset Duration:")
+    print(
+        f"{full['time_seconds_from_log_start'].max():.2f} seconds"
+    )
+
+    print("\nOutput File:")
+    print(output_file.resolve())
+
+    print("\nDataset Preview:")
+    print(full.head())
+
+    print("\nSUCCESS: Only one full-flight CSV has been generated.")
+    print("=" * 60)
+
 
 if __name__ == "__main__":
     main()
+
