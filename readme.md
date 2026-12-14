@@ -166,13 +166,15 @@ Checklist progres proyek mengacu pada arsitektur wajib: Sumber Data, HDFS, Apach
 
 - [x] Menyiapkan konfigurasi cluster Hadoop HDFS di Docker (`docker-compose.yml` dan `hdfs-implementation.md`).
 - [x] Menyiapkan direktori penyimpanan di HDFS dan mengunggah dataset terbaru (`imu_full_all_instances.csv` dan `imu_flight_quality_1s_combined.csv`).
-- [ ] Memverifikasi penyimpanan di HDFS (`Verification` di `hdfs-implementation.md` sudah dilengkapi, tinggal mengambil screenshot perintah `hdfs dfs -ls` untuk laporan).
+- [x] Memverifikasi penyimpanan di HDFS (`Verification` di `hdfs-implementation.md` sudah dilengkapi, tinggal mengambil screenshot perintah `hdfs dfs -ls` untuk laporan).
 
-### Tahap 3: Pengolahan data dengan Apache Spark (Bagian dari Bobot: 20%)
+### Tahap 3: Pengolahan dan analisis data dengan Apache Spark (Bagian dari Bobot: 20%)
 
-- [x] Pembersihan data, pemotongan per 1 detik, ekstraksi 18 fitur IMU, dan pelabelan `GOOD_FLIGHT` / `BAD_FLIGHT` (versi Python/Pandas di `src/preprocessing/label_uav_flight_quality_1s_combined.py`, menghasilkan 947 `GOOD_FLIGHT` dan 345 `BAD_FLIGHT`).
-- [ ] Memperbarui `src/spark/read_hdfs.py` agar membaca dataset kualitas terbang terbaru dari HDFS menggunakan PySpark (cek schema, tipe data, jumlah baris, dan cek nilai kosong/duplikasi).
-- [ ] Menjalankan transformasi dan pembersihan data menggunakan Apache Spark dari HDFS.
+- [x] Menjalankan preprocessing menggunakan PySpark dari dataset HDFS (`src/preprocessing/preprocessing.py`).
+- [x] Melakukan cleaning dan penggabungan data IMU + ATT berdasarkan window 1 detik.
+- [x] Menghasilkan label `STABLE` dan `NOT_STABLE` serta output utama 60 kolom untuk tiga IMU.
+- [x] Menjalankan analisis Spark DataFrame terhadap distribusi record IMU, fase penerbangan, distribusi label, dan statistik sensor.
+- [x] Menyimpan hasil preprocessing ke HDFS dalam format Parquet, CSV, dan summary.
 
 ### Tahap 4: Analisis data dengan Spark SQL / DataFrame API (Bagian dari Bobot: 20%)
 

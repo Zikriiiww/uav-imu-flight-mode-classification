@@ -61,7 +61,8 @@ services:
   # ==========================================
 
   spark-master:
-    image: apache/spark:3.5.6
+    build: ./docker/spark
+    image: uav-imu-spark:3.5.6-python-deps
 
     container_name: uav-imu-spark-master
 
@@ -99,7 +100,8 @@ services:
   # ==========================================
 
   spark-worker:
-    image: apache/spark:3.5.6
+    build: ./docker/spark
+    image: uav-imu-spark:3.5.6-python-deps
 
     container_name: uav-imu-spark-worker
 
