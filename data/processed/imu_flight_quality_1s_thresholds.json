@@ -1,0 +1,132 @@
+{
+  "input_file": "data\\processed\\imu_full_all_instances.csv",
+  "output_file": "data\\processed\\imu_flight_quality_1s.csv",
+  "window_seconds": 1.0,
+  "phases_evaluated": [
+    "AIRBORNE_WINDOW"
+  ],
+  "mad_multiplier": 4.5,
+  "min_phase_windows": 30,
+  "min_samples_per_imu": 30,
+  "phase_purity": 0.8,
+  "expected_imus": 3,
+  "thresholds": {
+    "AIRBORNE_WINDOW": {
+      "0": {
+        "rotation_path_deg": {
+          "n": 1292,
+          "median": 15.929047231821219,
+          "mad": 4.369461785303803,
+          "robust_sigma": 6.478164042891417,
+          "threshold": 45.0807854248326,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_rate_p95_dps": {
+          "n": 1292,
+          "median": 23.38246975038734,
+          "mad": 4.941559598099264,
+          "robust_sigma": 7.326356260141969,
+          "threshold": 56.3510729210262,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_delta_p95_dps2": {
+          "n": 1292,
+          "median": 363.2856786052159,
+          "mad": 72.17882395644389,
+          "robust_sigma": 107.0123243978237,
+          "threshold": 844.8411383954226,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_axis_change_p95_deg": {
+          "n": 1292,
+          "median": 23.569672934502876,
+          "mad": 9.391355937449278,
+          "robust_sigma": 13.923624312862298,
+          "threshold": 86.22598234238322,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        }
+      },
+      "1": {
+        "rotation_path_deg": {
+          "n": 1292,
+          "median": 21.535448772809826,
+          "mad": 6.6436896444433575,
+          "robust_sigma": 9.84993426685172,
+          "threshold": 65.86015297364257,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_rate_p95_dps": {
+          "n": 1292,
+          "median": 29.82560666197081,
+          "mad": 6.4624012956207615,
+          "robust_sigma": 9.58115616088734,
+          "threshold": 72.94080938596385,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_delta_p95_dps2": {
+          "n": 1292,
+          "median": 322.30325496513444,
+          "mad": 72.36762308452548,
+          "robust_sigma": 107.29223798511747,
+          "threshold": 805.118325898163,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_axis_change_p95_deg": {
+          "n": 1292,
+          "median": 15.692212912306333,
+          "mad": 6.133520551038082,
+          "robust_sigma": 9.093557568969059,
+          "threshold": 56.6132219726671,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        }
+      },
+      "2": {
+        "rotation_path_deg": {
+          "n": 1292,
+          "median": 16.215041240916687,
+          "mad": 4.303624050634905,
+          "robust_sigma": 6.3805530174713105,
+          "threshold": 44.92752981953758,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_rate_p95_dps": {
+          "n": 1292,
+          "median": 23.682046728011194,
+          "mad": 5.062855128448874,
+          "robust_sigma": 7.506189013438299,
+          "threshold": 57.45989728848354,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_delta_p95_dps2": {
+          "n": 1292,
+          "median": 297.4879488197588,
+          "mad": 75.92442647052522,
+          "robust_sigma": 112.56555468520068,
+          "threshold": 804.0329449031619,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        },
+        "gyro_axis_change_p95_deg": {
+          "n": 1292,
+          "median": 18.66845678126878,
+          "mad": 7.514054281048274,
+          "robust_sigma": 11.14033687708217,
+          "threshold": 68.79997272813856,
+          "method": "median_plus_scaled_MAD",
+          "enough_baseline": true
+        }
+      }
+    }
+  },
+  "method_note": "Pseudo-label berbasis outlier gyro per fase. Ambang dihitung dari median + MAD; setiap IMU memberi suara anomali jika minimal 2 indikator gyro melewati threshold. OR voting: BAD jika minimal 1 dari 3 IMU anomali; GOOD hanya jika ketiga IMU tidak anomali. Window yang tidak layak dinilai disimpan terpisah."
+}
