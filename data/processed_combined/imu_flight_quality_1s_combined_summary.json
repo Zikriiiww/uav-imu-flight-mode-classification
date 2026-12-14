@@ -18,8 +18,8 @@
     "labelled_windows": 1292,
     "excluded_windows": 56,
     "quality_label": {
-      "GOOD_FLIGHT": 947,
-      "BAD_FLIGHT": 345
+      "STABLE": 947,
+      "NOT_STABLE": 345
     },
     "bad_source": {
       "NONE": 947,

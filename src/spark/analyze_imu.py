@@ -1,13 +1,5 @@
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import (
-    count,
-    col,
-    avg,
-    stddev,
-    min,
-    max,
-    round
-)
+from pyspark.sql.functions import avg, col, count, round, stddev
 
 # =====================================================
 # 1. MEMBUAT SPARK SESSION
@@ -15,7 +7,7 @@ from pyspark.sql.functions import (
 
 spark = (
     SparkSession.builder
-    .appName("UAV-IMU-Data-Analysis")
+    .appName("UAV-IMU-Flight-Quality-Analysis")
     .getOrCreate()
 )
 
@@ -26,7 +18,7 @@ spark = (
 DATA_PATH = (
     "hdfs://namenode:9000/"
     "uav-imu/processed/"
-    "imu_classification_dataset.csv"
+    "imu_flight_quality_1s_combined.csv"
 )
 
 df = (
@@ -36,47 +28,57 @@ df = (
     .csv(DATA_PATH)
 )
 
-# Daftar fitur sensor IMU
+# Fitur sinyal IMU utama (IMU 0 per window 1 detik)
 FEATURE_COLUMNS = [
-    "gyr_x",
-    "gyr_y",
-    "gyr_z",
-    "acc_x",
-    "acc_y",
-    "acc_z",
-    "gyro_magnitude",
-    "accel_magnitude"
+    "imu0_rotation_path_deg",
+    "imu0_gyro_rate_p95_dps",
+    "imu0_gyro_delta_p95_dps2",
+    "imu0_gyro_axis_change_p95_deg",
+    "imu0_accel_norm_std_ms2",
+    "imu0_accel_norm_p95_ms2",
 ]
 
 # =====================================================
-# ANALISIS 1: DISTRIBUSI MODE PENERBANGAN
+# ANALISIS 1: DISTRIBUSI KELAS KUALITAS PENERBANGAN
 # =====================================================
 
 print("\n" + "=" * 70)
-print("ANALISIS 1: DISTRIBUSI MODE PENERBANGAN")
+print("ANALISIS 1: DISTRIBUSI KELAS KUALITAS PENERBANGAN")
 print("=" * 70)
 
 total_rows = df.count()
 
-mode_distribution = (
-    df.groupBy("mode_label")
-    .agg(count("*").alias("total_data"))
+quality_distribution = (
+    df.groupBy("quality_label")
+    .agg(count("*").alias("total_windows"))
     .withColumn(
         "percentage",
-        round(col("total_data") / total_rows * 100, 2)
+        round(col("total_windows") / total_rows * 100, 2),
     )
-    .orderBy("mode_label")
+    .orderBy("quality_label")
 )
 
-print("Total observasi:", total_rows)
-mode_distribution.show(truncate=False)
+print("Total window 1 detik:", total_rows)
+quality_distribution.show(truncate=False)
+
+print("Rincian sumber pelabelan (bad_source):")
+(
+    df.groupBy("quality_label", "bad_source")
+    .agg(count("*").alias("total_windows"))
+    .withColumn(
+        "percentage",
+        round(col("total_windows") / total_rows * 100, 2),
+    )
+    .orderBy("quality_label", "bad_source")
+    .show(truncate=False)
+)
 
 # =====================================================
-# ANALISIS 2: STATISTIK DESKRIPTIF SENSOR IMU
+# ANALISIS 2: STATISTIK DESKRIPTIF FITUR SENSOR IMU
 # =====================================================
 
 print("\n" + "=" * 70)
-print("ANALISIS 2: STATISTIK DESKRIPTIF SENSOR IMU")
+print("ANALISIS 2: STATISTIK DESKRIPTIF FITUR SENSOR IMU (IMU 0)")
 print("=" * 70)
 
 sensor_statistics = df.select(
@@ -89,29 +91,29 @@ sensor_statistics = df.select(
 sensor_statistics.show(truncate=False)
 
 # =====================================================
-# ANALISIS 3: PERBANDINGAN SENSOR BERDASARKAN MODE
+# ANALISIS 3: PERBANDINGAN SENSOR STABLE VS NOT_STABLE
 # =====================================================
 
 print("\n" + "=" * 70)
-print("ANALISIS 3: KARAKTERISTIK SENSOR BERDASARKAN MODE")
+print("ANALISIS 3: KARAKTERISTIK SENSOR STABLE VS NOT_STABLE")
 print("=" * 70)
 
-mode_sensor_analysis = (
-    df.groupBy("mode_label")
+quality_sensor_analysis = (
+    df.groupBy("quality_label")
     .agg(
         *[
-            avg(col(feature)).alias(f"{feature}_mean")
+            round(avg(col(feature)), 4).alias(f"{feature}_mean")
             for feature in FEATURE_COLUMNS
         ],
         *[
-            stddev(col(feature)).alias(f"{feature}_stddev")
+            round(stddev(col(feature)), 4).alias(f"{feature}_stddev")
             for feature in FEATURE_COLUMNS
-        ]
+        ],
     )
-    .orderBy("mode_label")
+    .orderBy("quality_label")
 )
 
-mode_sensor_analysis.show(truncate=False)
+quality_sensor_analysis.show(vertical=True, truncate=False)
 
 # =====================================================
 # 4. MENUTUP SPARK SESSION
@@ -119,4 +121,4 @@ mode_sensor_analysis.show(truncate=False)
 
 spark.stop()
 
-print("\nAnalisis dataset IMU selesai.")
+print("\nAnalisis dataset kualitas penerbangan IMU selesai.")

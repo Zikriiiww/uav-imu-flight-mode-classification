@@ -8,7 +8,7 @@
 
     <property>
         <name>hadoop.tmp.dir</name>
-        <value>/tmp/hadoop-$zen</value>
+        <value>/tmp/hadoop-${user.name}</value>
     </property>
 
 </configuration>

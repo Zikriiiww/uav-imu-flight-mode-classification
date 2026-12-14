@@ -4,7 +4,7 @@
 Compares 4 imbalance strategies (applied to the TRAINING split only):
   1. baseline           : no class weights, no oversampling
   2. class_weight       : balanced class/sample weights
-  3. random_oversample  : random duplication of BAD_FLIGHT rows in train to 50/50
+  3. random_oversample  : random duplication of NOT_STABLE rows in train to 50/50
   4. smote_oversample   : k-NN synthetic minority oversampling (SMOTE, k=5) in train to 50/50
 
 Input features (X):
@@ -169,13 +169,13 @@ def main() -> int:
     print(f"Dataset        : {args.input} ({len(df)} windows, {len(feature_cols)} IMU features)")
     print(
         f"Chrono Train   : {len(y_train)} rows "
-        f"(GOOD={(y_train == 0).sum()}, BAD={(y_train == 1).sum()}, "
-        f"BAD%={(y_train == 1).mean() * 100:.2f}%)"
+        f"(STABLE={(y_train == 0).sum()}, NOT_STABLE={(y_train == 1).sum()}, "
+        f"NOT_STABLE%={(y_train == 1).mean() * 100:.2f}%)"
     )
     print(
         f"Chrono Test    : {len(y_test)} rows "
-        f"(GOOD={(y_test == 0).sum()}, BAD={(y_test == 1).sum()}, "
-        f"BAD%={(y_test == 1).mean() * 100:.2f}%)"
+        f"(STABLE={(y_test == 0).sum()}, NOT_STABLE={(y_test == 1).sum()}, "
+        f"NOT_STABLE%={(y_test == 1).mean() * 100:.2f}%)"
     )
     print(
         f"Split boundary : train window_id <= {int(df.loc[split_idx - 1, 'window_id'])}, "
