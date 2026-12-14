@@ -1,0 +1,35 @@
+{
+  "imu_csv": "data/processed/imu_full_all_instances.csv",
+  "att_source": "data/processed_att_error/att_decoded.csv",
+  "out_dir": "data/processed_combined",
+  "parameters": {
+    "mad_multiplier": 1.0,
+    "roll_err_threshold_deg": 15.0,
+    "pitch_err_threshold_deg": 6.0,
+    "max_des_roll_rate_dps": 10.0,
+    "max_des_pitch_rate_dps": 5.0,
+    "settle_seconds": 1.5,
+    "min_steady_samples": 5,
+    "phases_evaluated": [
+      "AIRBORNE_WINDOW"
+    ]
+  },
+  "counts": {
+    "labelled_windows": 1292,
+    "excluded_windows": 56,
+    "quality_label": {
+      "GOOD_FLIGHT": 947,
+      "BAD_FLIGHT": 345
+    },
+    "bad_source": {
+      "NONE": 947,
+      "IMU_ONLY": 340,
+      "ATT_ONLY": 4,
+      "BOTH_IMU_AND_ATT": 1
+    },
+    "excluded_reason": {
+      "PHASE_NOT_SELECTED": 54,
+      "PHASE_TRANSITION_WINDOW": 2
+    }
+  }
+}
