@@ -118,37 +118,149 @@ Pastikan perangkat telah memiliki:
 - Python
 - Git
 
-### Clone repository
 
-```bash
-git clone <repository-url>
-cd uav-imu-flight-mode-classification
-```
+#### 1. Build dan jalankan Docker
 
-### Start Docker containers
+Jalankan dari direktori root repository:
 
-```bash
-docker compose up -d
-```
-
-### Check running containers
-
-```bash
+```powershell
+docker compose up -d --build
 docker compose ps
 ```
 
-### Access Hadoop HDFS
+Perintah `--build` membangun custom image Spark yang didefinisikan pada `docker/spark/Dockerfile`. Image tersebut memasang Pandas, NumPy, dan PyArrow yang dibutuhkan oleh `applyInPandas`.
 
-```bash
-docker compose exec namenode bash
+Pastikan dependensi tersedia pada Spark Master dan Worker:
+
+```powershell
+docker compose exec spark-master python3 -c "import pandas, numpy, pyarrow; print('Pandas:', pandas.__version__); print('NumPy:', numpy.__version__); print('PyArrow:', pyarrow.__version__)"
+
+docker compose exec spark-worker python3 -c "import pandas, numpy, pyarrow; print('Pandas:', pandas.__version__); print('NumPy:', numpy.__version__); print('PyArrow:', pyarrow.__version__)"
 ```
 
-### Upload dataset to HDFS
+Versi yang digunakan pada pengujian:
 
-```bash
-hdfs dfs -mkdir -p /uav/data
-hdfs dfs -put /path/to/dataset.csv /uav/data/
+| Component | Version |
+| --- | --- |
+| Apache Spark | 3.5.6 |
+| Python | 3.8.10 |
+| Pandas | 2.0.3 |
+| NumPy | 1.24.4 |
+| PyArrow | 12.0.1 |
+
+#### 2. Siapkan direktori HDFS
+
+```powershell
+docker compose exec namenode hdfs dfs -mkdir -p /uav-imu/source
 ```
+
+#### 3. Upload dataset ke HDFS
+
+Pastikan kedua file CSV tersedia pada lokasi lokal berikut:
+
+```text
+data/
+├── processed/
+│   └── imu_full_all_instances.csv
+└── processed_att_error/
+    └── att_decoded.csv
+```
+
+Salin file ke container NameNode:
+
+```powershell
+docker compose cp .\data\processed\imu_full_all_instances.csv namenode:/tmp/imu_full_all_instances.csv
+docker compose cp .\data\processed_att_error\att_decoded.csv namenode:/tmp/att_decoded.csv
+```
+
+Upload kedua file ke HDFS:
+
+```powershell
+docker compose exec namenode hdfs dfs -put -f /tmp/imu_full_all_instances.csv /uav-imu/source/
+docker compose exec namenode hdfs dfs -put -f /tmp/att_decoded.csv /uav-imu/source/
+```
+
+Verifikasi dataset:
+
+```powershell
+docker compose exec namenode hdfs dfs -ls -h /uav-imu/source
+```
+
+#### 4. Jalankan preprocessing
+
+Script preprocessing berada di `src/preprocessing/preprocessing.py`. Jalankan melalui Spark Master dari root repository:
+
+```powershell
+docker compose exec spark-master /opt/spark/bin/spark-submit `
+  --master spark://spark-master:7077 `
+  /workspace/src/preprocessing/preprocessing.py `
+  --imu-input hdfs://namenode:9000/uav-imu/source/imu_full_all_instances.csv `
+  --att-input hdfs://namenode:9000/uav-imu/source/att_decoded.csv `
+  --output hdfs://namenode:9000/uav-imu/processed/phase2 `
+  --expected-imus 3 `
+  --keep-exact-duplicates `
+  --overwrite
+```
+
+#### 5. Verifikasi hasil preprocessing
+
+Periksa direktori output pada HDFS:
+
+```powershell
+docker compose exec namenode hdfs dfs -ls -R /uav-imu/processed/phase2
+```
+
+#### 6. Preprocessing outputs
+
+Hasil preprocessing disimpan pada `/uav-imu/processed/phase2/` dengan struktur berikut:
+
+```text
+phase2/
+├── imu_cleaned_parquet/
+├── imu_flight_quality_1s_combined_parquet/
+├── imu_flight_quality_1s_combined_csv/
+├── imu_flight_quality_1s_combined_excluded_windows_parquet/
+├── imu_flight_quality_1s_combined_excluded_windows_csv/
+├── imu_flight_quality_1s_combined_thresholds_csv/
+└── imu_flight_quality_1s_combined_summary_json/
+```
+
+| Output | Description |
+| --- | --- |
+| `imu_cleaned_parquet` | Data IMU setelah cleaning |
+| `imu_flight_quality_1s_combined_parquet` | Dataset utama berlabel dalam format Parquet |
+| `imu_flight_quality_1s_combined_csv` | Dataset utama berlabel dalam format CSV |
+| `imu_flight_quality_1s_combined_excluded_windows_*` | Window yang dikecualikan dari proses labeling |
+| `imu_flight_quality_1s_combined_thresholds_csv` | Threshold yang digunakan untuk deteksi anomali |
+| `imu_flight_quality_1s_combined_summary_json` | Ringkasan proses preprocessing |
+
+**Hasil pengujian pada dataset saat ini:**
+
+| Metric | Result |
+| --- | ---: |
+| Raw IMU records | 201.999 |
+| Cleaned IMU records | 201.999 |
+| Total windows | 1.348 |
+| Labeled windows | 1.292 |
+| Excluded windows | 56 |
+| `STABLE` | 947 |
+| `NOT_STABLE` | 345 |
+| Main output columns | 60 |
+
+*Catatan: Output Spark disimpan sebagai direktori yang berisi part files, bukan satu file tunggal. Jumlah di atas merupakan hasil pengujian dataset saat ini dan dapat berubah ketika memproses log penerbangan lain.*
+
+### Phase 3: Feature engineering
+
+Instruksi menjalankan Phase 3 akan ditambahkan pada bagian ini setelah script Feature Engineering tersedia.
+
+### Phase 4: Machine Learning with Spark MLlib
+
+Instruksi menjalankan Phase 4 akan ditambahkan setelah pipeline Machine Learning tersedia.
+
+### Phase 5: Model evaluation
+
+Instruksi menjalankan Phase 5 akan ditambahkan setelah proses training dan prediksi selesai.
+
 
 *Sesuaikan lokasi file dan konfigurasi container dengan Docker Compose yang digunakan.*
 
