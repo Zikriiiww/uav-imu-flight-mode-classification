@@ -159,26 +159,6 @@ def main() -> int:
         class_distribution.show(args.show_rows, truncate=False)
         save_csv(class_distribution, args.output, "class_distribution", output_mode)
 
-        # Menghitung jumlah dan persentase masing-masing label pada setiap fase.
-        phase_distribution = spark.sql("""
-            SELECT
-                phase,
-                quality_label,
-                COUNT(*) AS total_windows,
-                ROUND(
-                    COUNT(*) * 100.0
-                    / SUM(COUNT(*)) OVER (PARTITION BY phase),
-                    2
-                ) AS percentage_within_phase
-            FROM uav_flight_quality
-            GROUP BY phase, quality_label
-            ORDER BY phase, quality_label
-        """)
-
-        print("\nDISTRIBUSI LABEL BERDASARKAN FASE PENERBANGAN")
-        phase_distribution.show(args.show_rows, truncate=False)
-        save_csv(phase_distribution, args.output, "phase_distribution", output_mode)
-
         # =====================================================
         # ANALISIS 2: STATISTIK DESKRIPTIF FITUR SENSOR IMU
         # =====================================================
@@ -209,16 +189,42 @@ def main() -> int:
 
         descriptive_statistics = labelled.agg(*expressions)
 
+        # Tampilkan ringkasan rata-rata fitur agar mudah dibaca saat presentasi.
+        # Statistik lengkap tetap disimpan di imu_descriptive_statistics.
+        mean_values = descriptive_statistics.first().asDict()
+        feature_labels = {
+            "rotation_path_deg": "Total perubahan rotasi (derajat)",
+            "gyro_rate_p95_dps": "Laju gyro P95 (derajat/detik)",
+            "gyro_delta_p95_dps2": "Perubahan laju gyro P95 (derajat/detik^2)",
+            "gyro_axis_change_p95_deg": "Perubahan arah gyro P95 (derajat)",
+            "accel_norm_std_ms2": "Variasi percepatan (m/detik^2)",
+            "accel_norm_p95_ms2": "Besaran percepatan P95 (m/detik^2)",
+        }
+        mean_rows = [
+            (
+                label,
+                round(float(mean_values[f"imu0_{metric}_mean"]), 2),
+                round(float(mean_values[f"imu1_{metric}_mean"]), 2),
+                round(float(mean_values[f"imu2_{metric}_mean"]), 2),
+            )
+            for metric, label in feature_labels.items()
+        ]
+        mean_summary = spark.createDataFrame(
+            mean_rows, ["Fitur", "IMU 0", "IMU 1", "IMU 2"]
+        )
+
         print("\n" + "=" * 78)
-        print("ANALISIS 2: STATISTIK DESKRIPTIF FITUR SENSOR IMU")
+        print("ANALISIS 2: RATA-RATA FITUR SENSOR IMU PER SENSOR")
         print("=" * 78)
-        descriptive_statistics.show(truncate=False, vertical=True)
+        mean_summary.show(truncate=False)
         save_csv(
             descriptive_statistics,
             args.output,
             "imu_descriptive_statistics",
             output_mode,
         )
+        save_csv(mean_summary, args.output, "imu_mean_by_sensor", output_mode)
+        print("Statistik lengkap tersimpan pada imu_descriptive_statistics.")
 
         # =====================================================
         # ANALISIS 3: PERBANDINGAN SENSOR STABLE VS NOT_STABLE
@@ -242,14 +248,48 @@ def main() -> int:
             .orderBy("quality_label")
         )
 
+        # Tampilkan dua fitur yang mudah dijelaskan saat presentasi.
+        # Perbandingan lengkap semua fitur tetap disimpan di CSV.
+        comparison_rows = {
+            row["quality_label"]: row.asDict()
+            for row in stable_comparison.collect()
+        }
+        key_features = [
+            ("gyro_rate_p95_dps", "Laju gyro P95 (derajat/detik)"),
+            ("accel_norm_std_ms2", "Variasi percepatan (m/detik^2)"),
+        ]
+        key_comparison_rows = []
+        for metric, label in key_features:
+            for imu in range(3):
+                key_comparison_rows.append((
+                    label,
+                    f"IMU {imu}",
+                    round(float(comparison_rows["STABLE"][f"imu{imu}_{metric}_mean"]), 2),
+                    round(float(comparison_rows["NOT_STABLE"][f"imu{imu}_{metric}_mean"]), 2),
+                ))
+        key_comparison = spark.createDataFrame(
+            key_comparison_rows,
+            ["Fitur", "Sensor", "STABLE", "NOT_STABLE"],
+        )
+
         print("\n" + "=" * 78)
-        print("ANALISIS 3: PERBANDINGAN KARAKTERISTIK SENSOR STABLE VS NOT_STABLE")
+        print("ANALISIS 3: PERBANDINGAN FITUR PILIHAN MENURUT LABEL")
         print("=" * 78)
-        stable_comparison.show(truncate=False, vertical=True)
+        for _, label in key_features:
+            print(f"\n{label}")
+            key_comparison.filter(F.col("Fitur") == label).select(
+                "Sensor", "STABLE", "NOT_STABLE"
+            ).show(truncate=False)
         save_csv(
             stable_comparison,
             args.output,
             "stable_vs_not_stable",
+            output_mode,
+        )
+        save_csv(
+            key_comparison,
+            args.output,
+            "stable_vs_not_stable_key_features",
             output_mode,
         )
 
