@@ -154,8 +154,6 @@ Untuk memantau log service tertentu, misalnya Spark Master:
 docker compose logs -f spark-master
 ```
 
-Custom image Spark dibangun menggunakan konfigurasi pada `docker/spark/Dockerfile`. Image ini menyediakan dependensi Python yang digunakan selama pemrosesan, termasuk Pandas, NumPy, dan PyArrow.
-
 Verifikasi dependensi pada Spark Master dan Worker:
 
 ```powershell
@@ -218,8 +216,6 @@ docker compose exec namenode hdfs dfs -ls -h /uav-imu/source
 
 ### 7.7. Jalankan data preprocessing dengan PySpark
 
-Proses preprocessing membaca data IMU dan ATT dari HDFS, melakukan pemeriksaan dan pembersihan data, serta menyimpan hasil dalam format Parquet.
-
 Jalankan script preprocessing melalui Spark Master:
 
 ```powershell
@@ -260,12 +256,24 @@ Hasil preprocessing disimpan pada direktori berikut:
 
 Tahap Feature Engineering menggabungkan informasi hasil preprocessing IMU dan ATT berdasarkan window waktu, membentuk fitur sensor, mengevaluasi kriteria kestabilan, dan menghasilkan label `STABLE` serta `NOT_STABLE`.
 
+```powershell
+docker compose exec spark-master /opt/spark/bin/spark-submit `
+  --master spark://spark-master:7077 `
+  /workspace/src/feature_engineering/feature_engineering.py `
+  --imu-input hdfs://namenode:9000/uav-imu/processed/cleaned/imu_parquet `
+  --att-input hdfs://namenode:9000/uav-imu/processed/cleaned/att_parquet `
+  --output hdfs://namenode:9000/uav-imu/processed/feature_engineered `
+  --expected-imus 3 `
+  --window-seconds 1 `
+  --phase AIRBORNE_WINDOW `
+  --overwrite
+```
+
 Verifikasi output Feature Engineering:
 
 ```powershell
 docker compose exec namenode hdfs dfs -ls -R /uav-imu/processed/feature_engineered
 ```
-
 
 | Output | Description |
 | --- | --- |
