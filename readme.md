@@ -4,100 +4,104 @@ Big Data Analytics, Docker, Hadoop HDFS, Apache Spark SQL, and Spark MLlib.
 
 ## 1. Project overview
 
-Proyek ini mengimplementasikan Big Data Analytics untuk menganalisis dan mengklasifikasikan kualitas penerbangan Unmanned Aerial Vehicle (UAV) berdasarkan data sensor Inertial Measurement Unit (IMU).
+Proyek ini mengimplementasikan Big Data Analytics untuk menganalisis dan mengklasifikasikan kualitas penerbangan Unmanned Aerial Vehicle (UAV) berdasarkan data sensor Inertial Measurement Unit (IMU) dan data attitude (ATT) dari log ArduPilot.
 
-Dataset yang digunakan terdiri dari sekitar 168.000 baris data IMU yang merepresentasikan aktivitas penerbangan UAV selama kurang lebih 21 menit.
+Dataset yang digunakan diekstrak dari log penerbangan ArduPlane (`data/00000219.BIN`, firmware ArduPlane V4.5.7) dan terdiri dari 201.999 baris data IMU dari tiga instance sensor (`IMU 0`, `IMU 1`, `IMU 2`, masing-masing 67.333 baris) serta 33.668 baris data attitude (`ATT`). Rentang log mencakup 1.440,24 detik (sekitar 24 menit), dengan interval penerbangan utama (`FOCUS_FLIGHT_ARMED`) selama 1.298,80 detik (sekitar 21,6 menit).
 
-Data IMU mencakup informasi pergerakan dan orientasi UAV melalui sensor gyroscope dan accelerometer. Informasi tersebut diproses untuk mengidentifikasi karakteristik kestabilan penerbangan dan mengategorikannya ke dalam dua kelas utama, yaitu `GOOD FLIGHT` dan `BAD FLIGHT`.
+Data gyroscope dan accelerometer dari ketiga IMU digabungkan dengan data error sikap (roll dan pitch) pada window 1 detik untuk mengidentifikasi kestabilan penerbangan dan mengategorikannya ke dalam dua kelas utama, yaitu `STABLE` dan `NOT_STABLE`.
 
 ## 2. Project objectives
 
 Tujuan utama proyek ini adalah:
 
-- Mengolah sekitar 168.000 baris data sensor IMU UAV.
-- Mengidentifikasi karakteristik pergerakan UAV selama penerbangan.
-- Menganalisis pola gyroscope dan accelerometer.
-- Mengidentifikasi tingkat kestabilan penerbangan.
-- Mengklasifikasikan kualitas penerbangan menggunakan Machine Learning.
-- Mengimplementasikan ekosistem Big Data menggunakan Docker, Hadoop, dan Apache Spark.
+- Mengolah 201.999 baris data sensor IMU dan 33.668 baris data attitude (ATT) UAV.
+- Mengidentifikasi karakteristik pergerakan UAV selama penerbangan pada window 1 detik.
+- Menganalisis pola gyroscope, accelerometer, dan error sikap (roll/pitch) dari tiga instance IMU.
+- Mengidentifikasi tingkat kestabilan penerbangan (`STABLE` vs `NOT_STABLE`).
+- Mengklasifikasikan kualitas penerbangan menggunakan Machine Learning berbasis Spark MLlib.
+- Mengimplementasikan ekosistem Big Data menggunakan Docker, Hadoop HDFS, dan Apache Spark.
 
 ## 3. Technology stack
 
 | Technology | Function |
 | --- | --- |
-| Docker | Containerization dan pengelolaan lingkungan Big Data |
-| Hadoop HDFS | Distributed storage untuk dataset |
+| Docker & Docker Compose | Containerization dan pengelolaan lingkungan Big Data |
+| Hadoop HDFS | Distributed storage untuk dataset mentah dan hasil pemrosesan |
 | Apache Spark | Distributed data processing |
-| Spark SQL | Data cleaning, transformation, dan analytical queries |
-| Spark MLlib | Machine Learning dan flight quality classification |
-| Python | Bahasa pemrograman utama |
+| Spark SQL & DataFrame API | Data cleaning, transformation, dan analytical queries |
+| Spark MLlib | Machine Learning dan klasifikasi kualitas penerbangan |
+| Python | Bahasa pemrograman utama (3.11+ lokal, 3.8.10 di container Spark) |
 | PySpark | Integrasi Python dengan Apache Spark |
-| Jupyter Notebook (Optional) | Eksplorasi dan visualisasi data |
+| Pandas, NumPy, PyArrow | Komputasi metrik window dan Arrow-backed UDF (`applyInPandas`) |
+| scikit-learn | Prototipe dan benchmark lokal strategi imbalance (`src/modeling/`) |
+| JupyterLab (Optional) | Eksplorasi dan visualisasi data |
 
 ## 4. Dataset description
 
-Dataset yang digunakan berisi sekitar 168.000 baris data sensor IMU dari aktivitas penerbangan UAV selama kurang lebih 21 menit.
+Dataset berasal dari ekstraksi log DataFlash ArduPilot `data/00000219.BIN` (ArduPlane V4.5.7) ke dua file CSV utama:
 
-### IMU parameters
+- `data/processed/imu_full_all_instances.csv`: 201.999 baris data IMU dari tiga instance sensor paralel (`imu_instance` 0, 1, dan 2, masing-masing 67.333 baris) dengan rentang log 1.440,24 detik (~24 menit).
+- `data/processed_att_error/att_decoded.csv`: 33.668 baris data attitude (`ATT`) yang mencakup sudut target dan aktual (`DesRoll`, `Roll`, `DesPitch`, `Pitch`) serta error sikap dan penanda kondisi perintah steady.
 
-| Sensor | Parameter | Description |
+### IMU parameters (`imu_full_all_instances.csv`)
+
+| Sensor | Column | Description |
 | --- | --- | --- |
-| Gyroscope | `GYR_X` | Rotational movement on X-axis |
-| Gyroscope | `GYR_Y` | Rotational movement on Y-axis |
-| Gyroscope | `GYR_Z` | Rotational movement on Z-axis |
-| Accelerometer | `ACC_X` | Acceleration on X-axis |
-| Accelerometer | `ACC_Y` | Acceleration on Y-axis |
-| Accelerometer | `ACC_Z` | Acceleration on Z-axis |
+| Gyroscope | `gyr_x` | Kecepatan sudut pada sumbu X (rad/s) |
+| Gyroscope | `gyr_y` | Kecepatan sudut pada sumbu Y (rad/s) |
+| Gyroscope | `gyr_z` | Kecepatan sudut pada sumbu Z (rad/s) |
+| Accelerometer | `acc_x` | Percepatan pada sumbu X (m/s^2) |
+| Accelerometer | `acc_y` | Percepatan pada sumbu Y (m/s^2) |
+| Accelerometer | `acc_z` | Percepatan pada sumbu Z (m/s^2) |
 
-*Catatan: Nama kolom di atas merupakan contoh. Sesuaikan dengan nama kolom sebenarnya pada dataset.*
+Selain keenam kolom sensor tersebut, dataset IMU memuat kolom konteks seperti `flight_id`, `timestamp_us`, `imu_instance`, `mode_label`, `is_armed`, `is_flying_stat`, `flight_period`, `critical_window`, `gyro_magnitude`, dan `accel_magnitude`.
 
 ## 5. Flight quality classification
 
-Sistem klasifikasi mengidentifikasi kualitas penerbangan UAV berdasarkan karakteristik data IMU.
+Sistem klasifikasi mengidentifikasi kualitas penerbangan UAV pada setiap window 1 detik di fase `AIRBORNE_WINDOW` berdasarkan kombinasi metrik IMU dan error attitude.
 
-| Classification | Description |
-| --- | --- |
-| `GOOD FLIGHT` | Penerbangan dengan karakteristik pergerakan dan kestabilan yang memenuhi kriteria. |
-| `BAD FLIGHT` | Penerbangan dengan karakteristik ketidakstabilan atau penyimpangan yang memenuhi kriteria. |
+| Classification | Binary label | Description |
+| --- | --- | --- |
+| `STABLE` | `0` | Window penerbangan dengan pergerakan IMU dan error sikap (roll/pitch) dalam batas threshold. |
+| `NOT_STABLE` | `1` | Window penerbangan yang memicu anomali gyroscope berbasis MAD pada minimal 1 IMU atau melewati threshold error steady roll/pitch. |
 
-Penentuan label dilakukan melalui analisis karakteristik sensor dan kriteria kestabilan penerbangan yang ditetapkan dalam proses preprocessing.
+Penentuan label dilakukan pada tahap Feature Engineering (`src/feature_engineering/feature_engineering.py`) menggunakan aturan gabungan (OR) antara anomali IMU (4 metrik gyroscope berbasis median + scaled MAD pada 3 IMU) dan error steady attitude (`roll_err > 15°` atau `pitch_err > 6°`). Dari 1.348 window pada dataset saat ini, terdapat 1.292 window berlabel (947 `STABLE` dan 345 `NOT_STABLE`) serta 56 window yang dikecualikan (54 di luar fase `AIRBORNE_WINDOW` dan 2 window transisi fase).
 
 ## 6. Project workflow
 
 ### Phase 1: Data ingestion
 
-- Memuat dataset IMU dari file CSV.
-- Memeriksa struktur dan jumlah observasi.
-- Mengidentifikasi missing values dan duplikasi data.
+- Mendekode log biner ArduPilot (`data/00000219.BIN`) menjadi dataset CSV IMU (`data/processed/imu_full_all_instances.csv`) dan attitude (`data/processed_att_error/att_decoded.csv`).
+- Memeriksa struktur kolom, jumlah observasi, dan distribusi fase penerbangan.
 
 ### Phase 2: Data storage
 
-- Menyiapkan Hadoop menggunakan Docker.
-- Mengonfigurasi Hadoop NameNode dan DataNode.
-- Memasukkan dataset ke Hadoop Distributed File System (HDFS).
+- Menyiapkan cluster Hadoop HDFS (`namenode`, `datanode`, dan init container `hdfs-init`) menggunakan Docker Compose.
+- Menyinkronkan direktori `./data` ke HDFS (`hdfs://namenode:9000/uav-imu/data`) secara otomatis melalui `hdfs-init` (`docker/hadoop/sync-data.sh`).
 
-### Phase 3: Data processing with Spark SQL
+### Phase 3: Data preprocessing with PySpark
 
-- Membaca dataset dari HDFS menggunakan PySpark.
-- Melakukan data cleaning.
-- Melakukan transformasi data menggunakan Spark SQL.
-- Menganalisis distribusi dan karakteristik sensor IMU.
+- Membaca dataset mentah IMU dan ATT dari HDFS menggunakan `src/preprocessing/preprocessing.py`.
+- Memvalidasi skema, membersihkan baris tidak valid, menangani duplikat penuh (opsional dengan `--keep-exact-duplicates`), dan menyelaraskan `window_id` 1 detik berdasarkan titik awal waktu IMU yang sama.
+- Menyimpan hasil pembersihan dalam format Parquet (`imu_parquet`, `att_parquet`) beserta ringkasan JSON.
 
-### Phase 4: Feature engineering
+### Phase 4: Feature engineering and labeling
 
-- Membentuk fitur berdasarkan nilai gyroscope dan accelerometer.
-- Menghitung magnitude sensor.
-- Menyiapkan feature vector untuk proses klasifikasi.
-- Menentukan target label kualitas penerbangan.
+- Menjalankan `src/feature_engineering/feature_engineering.py` (atau varian khusus format `feature_engineering_parquet.py` dan `feature_engineering_csv.py`).
+- Membentuk 6 metrik sinyal per IMU (total 18 fitur IMU untuk IMU 0, 1, dan 2) serta agregasi error attitude per window 1 detik.
+- Menghitung threshold robust (median + scaled MAD) dan menetapkan label `STABLE` / `NOT_STABLE` ke dalam skema output 60 kolom.
 
-### Phase 5: Machine Learning with Spark MLlib
+### Phase 5: Data analysis with Spark SQL and DataFrame API
 
-- Membagi dataset menjadi training dan testing data.
-- Membangun model klasifikasi menggunakan Random Forest.
-- Melakukan proses training dan prediction.
-- Mengevaluasi performa model.
+- Menjalankan `src/spark/analyze_imu.py` pada dataset Parquet berlabel (`labelled_parquet`).
+- Menganalisis distribusi kelas (`STABLE` vs `NOT_STABLE`) dengan Spark SQL, statistik deskriptif serta rata-rata 18 fitur IMU per sensor, dan perbandingan karakteristik sensor antar kelas.
 
-### Phase 6: Model evaluation
+### Phase 6: Machine Learning with Spark MLlib
+
+- Melakukan benchmark awal di lokal dengan `scikit-learn` (`src/modeling/benchmark_flight_quality_sampling.py`) menggunakan split kronologis 80/20 pada 18 fitur IMU.
+- Membangun pipeline klasifikasi `STABLE` / `NOT_STABLE` di Spark MLlib menggunakan `VectorAssembler` dan model klasifikasi seperti Random Forest, GBT, atau Logistic Regression.
+
+### Phase 7: Model evaluation
 
 Evaluasi model menggunakan metrik berikut:
 
@@ -105,11 +109,12 @@ Evaluasi model menggunakan metrik berikut:
 - Precision
 - Recall
 - F1-Score
+- ROC-AUC & PR-AUC
 - Confusion Matrix
 
 ## 7. Installation and setup
 
-Bagian ini berisi langkah instalasi, menjalankan container, menyiapkan HDFS, mengunggah dataset, serta mengeksekusi proses preprocessing dan analisis menggunakan Apache Spark. Seluruh perintah Docker dijalankan dari direktori root repository melalui PowerShell, kecuali disebutkan lain.
+Bagian ini berisi langkah instalasi, menjalankan container beserta sinkronisasi otomatis dataset ke HDFS, serta mengeksekusi proses preprocessing, feature engineering, dan analisis menggunakan Apache Spark. Seluruh perintah Docker dijalankan dari direktori root repository melalui PowerShell, kecuali disebutkan lain.
 
 ### 7.1. Prerequisites
 
@@ -130,11 +135,13 @@ cd uav-imu-flight-mode-classification
 
 ### 7.3. Build dan jalankan Docker services
 
-Build custom image Spark sekaligus menjalankan seluruh service:
+Build custom image Spark (`docker/spark/Dockerfile`) sekaligus menjalankan seluruh service (`namenode`, `datanode`, `hdfs-init`, `spark-master`, dan `spark-worker`):
 
 ```powershell
 docker compose up -d --build
 ```
+
+Service `hdfs-init` menjalankan `docker/hadoop/sync-data.sh` secara otomatis saat startup untuk menyinkronkan direktori lokal `./data` ke `hdfs://namenode:9000/uav-imu/data`, lalu berhenti dengan status exited (0) setelah selesai.
 
 Periksa status container:
 
@@ -148,11 +155,19 @@ Untuk memantau log seluruh service:
 docker compose logs -f
 ```
 
-Untuk memantau log service tertentu, misalnya Spark Master:
+Untuk memantau log service tertentu, misalnya Spark Master atau proses sinkronisasi HDFS:
 
 ```powershell
 docker compose logs -f spark-master
+docker compose logs hdfs-init
 ```
+
+Web UI yang tersedia secara lokal:
+
+- Hadoop NameNode UI: `http://localhost:9871`
+- Hadoop DataNode UI: `http://localhost:9865`
+- Spark Master UI: `http://localhost:8080`
+- Spark Worker UI: `http://localhost:8081`
 
 Verifikasi dependensi pada Spark Master dan Worker:
 
@@ -162,27 +177,21 @@ docker compose exec spark-master python3 -c "import pandas, numpy, pyarrow; prin
 docker compose exec spark-worker python3 -c "import pandas, numpy, pyarrow; print('Pandas:', pandas.__version__); print('NumPy:', numpy.__version__); print('PyArrow:', pyarrow.__version__)"
 ```
 
-Versi yang digunakan pada konfigurasi pengujian:
+Versi di dalam container Spark (`docker/spark/Dockerfile`):
 
 | Component | Version |
 | --- | --- |
 | Apache Spark | 3.5.6 |
-| Python | 3.8.10 |
+| Python (container) | 3.8.10 |
 | Pandas | 2.0.3 |
 | NumPy | 1.24.4 |
 | PyArrow | 12.0.1 |
 
-### 7.5. Siapkan direktori HDFS
+*Catatan: Lingkungan lokal Python (`pyproject.toml` / `.python-version`) menggunakan Python 3.11+.*
 
-Buat direktori sumber data UAV pada HDFS:
+### 7.4. Verifikasi dataset di HDFS
 
-```powershell
-docker compose exec namenode hdfs dfs -mkdir -p /uav-imu/source
-```
-
-### 7.6. Upload dataset ke HDFS
-
-Pastikan file CSV hasil ingestion tersedia pada direktori lokal berikut:
+Pastikan file CSV hasil ekstraksi tersedia pada direktori lokal berikut sebelum menjalankan `docker compose up`:
 
 ```text
 data/
@@ -192,38 +201,30 @@ data/
     └── att_decoded.csv
 ```
 
-Salin kedua file dari komputer lokal ke container NameNode:
+Karena `hdfs-init` (`docker/hadoop/sync-data.sh`) sudah menyinkronkan `./data` ke `/uav-imu/data` secara otomatis, tidak perlu menjalankan `hdfs dfs -put` secara manual. Verifikasi hasil sinkronisasi di HDFS:
 
 ```powershell
-docker compose cp .\data\processed\imu_full_all_instances.csv namenode:/tmp/imu_full_all_instances.csv
+docker compose logs hdfs-init
 
-docker compose cp .\data\processed_att_error\att_decoded.csv namenode:/tmp/att_decoded.csv
+docker compose exec namenode hdfs dfs -ls -h /uav-imu/data/processed /uav-imu/data/processed_att_error
 ```
 
-Upload file dari container NameNode ke HDFS:
+Jika isi direktori lokal `./data` berubah, jalankan ulang sinkronisasi dengan:
 
 ```powershell
-docker compose exec namenode hdfs dfs -put -f /tmp/imu_full_all_instances.csv /uav-imu/source/
-
-docker compose exec namenode hdfs dfs -put -f /tmp/att_decoded.csv /uav-imu/source/
+docker compose up hdfs-init
 ```
 
-Verifikasi file yang telah tersimpan:
+### 7.5. Jalankan data preprocessing dengan PySpark
 
-```powershell
-docker compose exec namenode hdfs dfs -ls -h /uav-imu/source
-```
-
-### 7.7. Jalankan data preprocessing dengan PySpark
-
-Jalankan script preprocessing melalui Spark Master:
+Jalankan script preprocessing melalui Spark Master menggunakan dataset yang sudah disinkronkan oleh `hdfs-init`:
 
 ```powershell
 docker compose exec spark-master /opt/spark/bin/spark-submit `
   --master spark://spark-master:7077 `
   /workspace/src/preprocessing/preprocessing.py `
-  --imu-input hdfs://namenode:9000/uav-imu/source/imu_full_all_instances.csv `
-  --att-input hdfs://namenode:9000/uav-imu/source/att_decoded.csv `
+  --imu-input hdfs://namenode:9000/uav-imu/data/processed/imu_full_all_instances.csv `
+  --att-input hdfs://namenode:9000/uav-imu/data/processed_att_error/att_decoded.csv `
   --output hdfs://namenode:9000/uav-imu/processed/cleaned `
   --expected-imus 3 `
   --window-seconds 1 `
@@ -252,9 +253,9 @@ Hasil preprocessing disimpan pada direktori berikut:
 | `att_parquet` | Data attitude (ATT) yang telah dibersihkan dalam format Parquet |
 | `preprocessing_summary_json` | Ringkasan hasil preprocessing |
 
-### 7.8. Jalankan feature engineering dan labeling
+### 7.6. Jalankan feature engineering dan labeling
 
-Tahap Feature Engineering menggabungkan informasi hasil preprocessing IMU dan ATT berdasarkan window waktu, membentuk fitur sensor, mengevaluasi kriteria kestabilan, dan menghasilkan label `STABLE` serta `NOT_STABLE`.
+Tahap Feature Engineering menggabungkan hasil preprocessing IMU dan ATT berdasarkan window 1 detik, membentuk 18 fitur sensor IMU dan metrik error ATT, mengevaluasi kriteria kestabilan, dan menghasilkan label `STABLE` serta `NOT_STABLE` (60 kolom output).
 
 ```powershell
 docker compose exec spark-master /opt/spark/bin/spark-submit `
@@ -268,6 +269,11 @@ docker compose exec spark-master /opt/spark/bin/spark-submit `
   --phase AIRBORNE_WINDOW `
   --overwrite
 ```
+
+Tersedia juga dua varian script dengan argumen CLI yang sama jika hanya membutuhkan salah satu format output:
+
+- `src/feature_engineering/feature_engineering_parquet.py`: menyimpan `labelled_parquet`, `excluded_windows_parquet`, `thresholds_csv`, dan `feature_engineering_summary_json`.
+- `src/feature_engineering/feature_engineering_csv.py`: menyimpan `labelled_csv`, `excluded_windows_csv`, `thresholds_csv`, dan `feature_engineering_summary_json`.
 
 Verifikasi output Feature Engineering:
 
@@ -284,9 +290,13 @@ docker compose exec namenode hdfs dfs -ls -R /uav-imu/processed/feature_engineer
 | `thresholds_csv` | Threshold untuk proses deteksi anomali |
 | `feature_engineering_summary_json` | Ringkasan proses Feature Engineering |
 
-### 7.9. Jalankan analisis Spark SQL dan DataFrame API
+### 7.7. Jalankan analisis Spark SQL dan DataFrame API
 
-Analisis menggunakan dataset hasil Feature Engineering dalam format Parquet. Script menjalankan analisis distribusi label, distribusi fase penerbangan, statistik deskriptif fitur sensor IMU, serta perbandingan karakteristik sensor antara kelompok `STABLE` dan `NOT_STABLE`.
+Analisis menggunakan dataset hasil Feature Engineering dalam format Parquet (`labelled_parquet`). Script `src/spark/analyze_imu.py` menjalankan tiga analisis utama:
+
+1. Distribusi kelas kualitas penerbangan (`STABLE` vs `NOT_STABLE`) menggunakan Spark SQL.
+2. Statistik deskriptif untuk 18 fitur sensor IMU beserta ringkasan rata-rata per sensor (`IMU 0`, `IMU 1`, `IMU 2`).
+3. Perbandingan karakteristik sensor antara kelompok `STABLE` dan `NOT_STABLE` beserta ringkasan dua fitur pilihan (`gyro_rate_p95_dps` dan `accel_norm_std_ms2`).
 
 Jalankan script analisis:
 
@@ -312,12 +322,13 @@ Periksa ukuran direktori hasil analisis:
 docker compose exec namenode hdfs dfs -du -h /uav-imu/processed/spark_analysis
 ```
 
-Output analisis disimpan dalam beberapa direktori CSV, yaitu:
+Output analisis disimpan dalam lima direktori CSV, yaitu:
 
 - `class_distribution`
-- `phase_distribution`
 - `imu_descriptive_statistics`
+- `imu_mean_by_sensor`
 - `stable_vs_not_stable`
+- `stable_vs_not_stable_key_features`
 
 Setiap output Spark CSV merupakan direktori yang berisi satu atau lebih `part-*` files dan file `_SUCCESS`, bukan satu file CSV tunggal.
 
@@ -328,34 +339,33 @@ Checklist progres proyek mengacu pada arsitektur wajib: Sumber Data, HDFS, Apach
 
 ### Tahap 1: Pengumpulan data (Bobot: 10%)
 
-- [x] Mengumpulkan log penerbangan UAV ArduPilot (`data/00000219.BIN`, 201.999 baris IMU, memenuhi syarat minimal 20.000 sampai 50.000 data).
+- [x] Mengumpulkan log penerbangan UAV ArduPilot (`data/00000219.BIN`, 201.999 baris IMU dan 33.668 baris ATT, memenuhi syarat minimal 20.000 sampai 50.000 data).
 - [x] Ekstraksi `.BIN` ke CSV (`data/processed/imu_full_all_instances.csv` dan `data/processed_att_error/att_decoded.csv`).
 - [ ] Mendokumentasikan sumber, lisensi/kepemilikan data, jumlah, kualitas, dan keterbatasan dataset secara lengkap untuk laporan.
 
 ### Tahap 2: Penyimpanan data di HDFS (Bagian dari Bobot: 20%)
 
-- [x] Menyiapkan konfigurasi cluster Hadoop HDFS di Docker (`docker-compose.yml` dan `hdfs-implementation.md`).
-- [x] Menyiapkan direktori penyimpanan di HDFS dan mengunggah dataset terbaru (`imu_full_all_instances.csv` dan `imu_flight_quality_1s_combined.csv`).
+- [x] Menyiapkan konfigurasi cluster Hadoop HDFS di Docker (`docker-compose.yml`, `docker/hadoop/sync-data.sh`, dan `hdfs-implementation.md`).
+- [x] Menyiapkan sinkronisasi otomatis dataset lokal (`./data`) ke HDFS (`/uav-imu/data`) melalui service `hdfs-init` (`docker/hadoop/sync-data.sh`).
 - [x] Memverifikasi penyimpanan di HDFS (`Verification` di `hdfs-implementation.md` sudah dilengkapi, tinggal mengambil screenshot perintah `hdfs dfs -ls` untuk laporan).
 
-### Tahap 3: Pengolahan dan analisis data dengan Apache Spark (Bagian dari Bobot: 20%)
+### Tahap 3: Pengolahan data dan feature engineering dengan Apache Spark (Bagian dari Bobot: 20%)
 
-- [x] Menjalankan preprocessing menggunakan PySpark dari dataset HDFS (`src/preprocessing/preprocessing.py`).
-- [x] Melakukan cleaning dan penggabungan data IMU + ATT berdasarkan window 1 detik.
-- [x] Menghasilkan label `STABLE` dan `NOT_STABLE` serta output utama 60 kolom untuk tiga IMU.
-- [x] Menjalankan analisis Spark DataFrame terhadap distribusi record IMU, fase penerbangan, distribusi label, dan statistik sensor.
-- [x] Menyimpan hasil preprocessing ke HDFS dalam format Parquet, CSV, dan summary.
+- [x] Menjalankan preprocessing menggunakan PySpark dari dataset HDFS (`src/preprocessing/preprocessing.py`) dan menyimpan hasil bersih (`imu_parquet`, `att_parquet`, `preprocessing_summary_json`).
+- [x] Melakukan penggabungan data IMU + ATT berdasarkan window 1 detik serta pembentukan 18 fitur IMU melalui `src/feature_engineering/feature_engineering.py` (serta varian `feature_engineering_parquet.py` dan `feature_engineering_csv.py`).
+- [x] Menghasilkan label `STABLE` dan `NOT_STABLE` (947 `STABLE`, 345 `NOT_STABLE`, 56 excluded) dengan output utama 60 kolom untuk tiga IMU.
+- [x] Menyimpan hasil feature engineering ke HDFS dalam format Parquet, CSV, threshold CSV, dan ringkasan JSON.
 
 ### Tahap 4: Analisis data dengan Spark SQL / DataFrame API (Bagian dari Bobot: 20%)
 
-- [ ] Memperbarui `src/spark/analyze_imu.py` agar melakukan minimal 3 analisis terhadap dataset `GOOD_FLIGHT` vs `BAD_FLIGHT` (distribusi kelas dan fase terbang, statistik deskriptif sensor IMU, dan perbandingan karakteristik gyro/accel antar kelas).
-- [ ] Menyimpan output dan screenshot hasil analisis Spark SQL / DataFrame API.
+- [x] Memperbarui `src/spark/analyze_imu.py` untuk menjalankan 3 analisis terhadap dataset `STABLE` vs `NOT_STABLE` (distribusi kelas melalui Spark SQL, statistik deskriptif serta rata-rata 18 fitur IMU per sensor, dan perbandingan karakteristik sensor antar kelas) dan menyimpan 5 direktori output CSV ke HDFS.
+- [ ] Mengambil screenshot output dan hasil analisis Spark SQL / DataFrame API untuk laporan.
 
 ### Tahap 5: Machine Learning dengan Spark MLlib (Bobot: 20%)
 
 - [x] Prototipe dan benchmark awal di lokal menggunakan `scikit-learn` (`src/modeling/benchmark_flight_quality_sampling.py`, split kronologis 80/20, perbandingan baseline, class weight, random oversample, dan SMOTE).
 - [ ] Membangun pipeline klasifikasi menggunakan Spark MLlib (`VectorAssembler`, transformasi fitur, pembagian train/test, pelatihan minimal 1 algoritma seperti `RandomForestClassifier`, `GBTClassifier`, atau `LogisticRegression`).
-- [ ] Menghasilkan prediksi kelas `GOOD_FLIGHT` / `BAD_FLIGHT` dari Spark MLlib.
+- [ ] Menghasilkan prediksi kelas `STABLE` / `NOT_STABLE` dari Spark MLlib.
 
 ### Tahap 6: Evaluasi dan eksperimen (Bobot: 20%)
 
