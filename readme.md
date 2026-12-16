@@ -332,6 +332,42 @@ Output analisis disimpan dalam lima direktori CSV, yaitu:
 
 Setiap output Spark CSV merupakan direktori yang berisi satu atau lebih `part-*` files dan file `_SUCCESS`, bukan satu file CSV tunggal.
 
+### 7.8. Jalankan klasifikasi Machine Learning dengan Spark MLlib
+
+Tahap pemodelan menggunakan dataset hasil Feature Engineering (`labelled_parquet` atau `labelled_csv`) untuk melatih model klasifikasi `STABLE` vs `NOT_STABLE` menggunakan Spark MLlib (`Imputer`, `VectorAssembler`, dan `RandomForestClassifier`). Script `src/modeling/benchmark_flight_quality_sampling.py` menggunakan 18 fitur sinyal IMU (6 metrik per IMU pada IMU 0, 1, dan 2) dengan pembagian kronologis 80/20 berdasarkan `window_id` tanpa kompensasi class imbalance (baseline).
+
+Jalankan script pemodelan dan simpan hasil evaluasi serta prediksi ke HDFS:
+
+```powershell
+docker compose exec spark-master /opt/spark/bin/spark-submit `
+  --master spark://spark-master:7077 `
+  /workspace/src/modeling/benchmark_flight_quality_sampling.py `
+  --input hdfs://namenode:9000/uav-imu/processed/feature_engineered/labelled_parquet `
+  --output hdfs://namenode:9000/uav-imu/processed/modeling/rf_baseline `
+  --overwrite
+```
+
+Argumen opsional yang tersedia:
+
+- `--input-format auto|csv|parquet`: format dataset input (default `auto`, mendeteksi otomatis dari path).
+- `--train-frac`: proporsi data latih kronologis (default `0.80`).
+- `--rf-trees`: jumlah pohon pada `RandomForestClassifier` (default `100`).
+- `--seed`: random seed untuk reproduksibilitas (default `42`).
+- `--output` / `--overwrite`: opsional; jika `--output` tidak disertakan, metrik evaluasi hanya dicetak ke terminal tanpa menulis ke HDFS.
+
+Verifikasi hasil pemodelan pada HDFS:
+
+```powershell
+docker compose exec namenode hdfs dfs -ls -R /uav-imu/processed/modeling/rf_baseline
+```
+
+Output pemodelan disimpan dalam tiga direktori berikut:
+
+| Output | Description |
+| --- | --- |
+| `metrics_csv` | Ringkasan metrik evaluasi (`accuracy`, `precision_bad`, `recall_bad`, `f1_bad`, `pr_auc`, `roc_auc`, `tn`, `fp`, `fn`, `tp`) dalam format CSV |
+| `metrics_json` | Ringkasan metrik evaluasi dalam format JSON |
+| `predictions_csv` | Prediksi pada data uji (`window_id`, label aktual, label prediksi, dan probabilitas `NOT_STABLE`) dalam format CSV |
 
 ## 8. Progress tracker (Panduan Proyek Akhir Big Data 2026)
 

@@ -1,47 +1,32 @@
 #!/usr/bin/env python3
-"""Benchmark flight-quality classifiers under chronological 80/20 split.
+"""Train and evaluate a PySpark MLlib RandomForest flight-quality classifier.
 
-Compares 4 imbalance strategies (applied to the TRAINING split only):
-  1. baseline           : no class weights, no oversampling
-  2. class_weight       : balanced class/sample weights
-  3. random_oversample  : random duplication of NOT_STABLE rows in train to 50/50
-  4. smote_oversample   : k-NN synthetic minority oversampling (SMOTE, k=5) in train to 50/50
-
-Input features (X):
-  18 raw 1-second IMU signal features across IMU 0, 1, 2 ONLY.
-  All label-derivation columns (att_*, *_anomaly_vote, *_metric_exceed_count,
-  bad_imu_votes, bad_source, etc.) are strictly excluded from X.
+Uses a chronological 80/20 split on the 18 raw 1-second IMU signal features
+across IMU 0, 1, and 2 with no imbalance compensation (baseline).
+All label-derivation columns (att_*, *_anomaly_vote, *_metric_exceed_count,
+bad_imu_votes, bad_source, etc.) are strictly excluded from X.
 
 Example:
-    uv run python src/modeling/benchmark_flight_quality_sampling.py \
-      --input data/processed_combined/imu_flight_quality_1s_combined.csv \
-      --out-dir data/processed_combined
+    docker compose exec spark-master /opt/spark/bin/spark-submit \
+      --master spark://spark-master:7077 \
+      /workspace/src/modeling/benchmark_flight_quality_sampling.py \
+      --input hdfs://namenode:9000/uav-imu/processed/feature_engineered/labelled_csv \
+      --output hdfs://namenode:9000/uav-imu/processed/modeling/rf_baseline \
+      --overwrite
 """
 
 from __future__ import annotations
 
 import argparse
-import json
-from pathlib import Path
 from typing import Any
 
-import numpy as np
-import pandas as pd
-from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (
-    accuracy_score,
-    average_precision_score,
-    confusion_matrix,
-    f1_score,
-    precision_score,
-    recall_score,
-    roc_auc_score,
-)
-from sklearn.neighbors import NearestNeighbors
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from pyspark.ml import Pipeline
+from pyspark.ml.classification import RandomForestClassifier
+from pyspark.ml.evaluation import BinaryClassificationEvaluator
+from pyspark.ml.feature import Imputer, VectorAssembler
+from pyspark.ml.functions import vector_to_array
+from pyspark.sql import DataFrame, SparkSession, Window
+from pyspark.sql import functions as F
 
 
 IMU_SIGNAL_METRICS = [
@@ -58,192 +43,281 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--input",
-        type=Path,
-        default=Path("data/processed_combined/imu_flight_quality_1s_combined.csv"),
+        required=True,
+        help="Input CSV or Parquet dataset path (HDFS or local).",
     )
     parser.add_argument(
+        "--input-format",
+        choices=["auto", "csv", "parquet"],
+        default="auto",
+        help="Input dataset format (default: auto-detect from path).",
+    )
+    parser.add_argument(
+        "--output",
         "--out-dir",
-        type=Path,
-        default=Path("data/processed_combined"),
+        dest="output",
+        default=None,
+        help="Optional output directory (HDFS or local) for CSV/JSON metrics and predictions.",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="Allow overwriting existing output directories.",
     )
     parser.add_argument("--train-frac", type=float, default=0.80)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--rf-trees", type=int, default=100)
     return parser.parse_args()
 
 
-def random_oversample(
-    X: np.ndarray, y: np.ndarray, seed: int
-) -> tuple[np.ndarray, np.ndarray]:
-    rng = np.random.default_rng(seed)
-    idx_maj = np.where(y == 0)[0]
-    idx_min = np.where(y == 1)[0]
-    n_needed = len(idx_maj) - len(idx_min)
-    if n_needed <= 0 or len(idx_min) == 0:
-        return X, y
-    extra = rng.choice(idx_min, size=n_needed, replace=True)
-    idx = np.concatenate([idx_maj, idx_min, extra])
-    rng.shuffle(idx)
-    return X[idx], y[idx]
+def load_dataset(spark: SparkSession, input_path: str, input_format: str) -> DataFrame:
+    fmt = input_format.lower()
+    if fmt == "auto":
+        tail = input_path.rstrip("/").lower().rsplit("/", 1)[-1]
+        fmt = "parquet" if (tail.endswith(".parquet") or "parquet" in tail) else "csv"
+
+    if fmt == "parquet":
+        return spark.read.parquet(input_path)
+    return (
+        spark.read
+        .option("header", True)
+        .option("inferSchema", True)
+        .csv(input_path)
+    )
 
 
-def smote_oversample(
-    X: np.ndarray, y: np.ndarray, seed: int, k: int = 5
-) -> tuple[np.ndarray, np.ndarray]:
-    """Minimal k-NN SMOTE operating on imputed/standardized train features."""
-    rng = np.random.default_rng(seed)
-    idx_maj = np.where(y == 0)[0]
-    idx_min = np.where(y == 1)[0]
-    n_needed = len(idx_maj) - len(idx_min)
-    if n_needed <= 0 or len(idx_min) < 2:
-        return X, y
+def evaluate_predictions(preds: DataFrame) -> dict[str, Any]:
+    roc_eval = BinaryClassificationEvaluator(
+        labelCol="label",
+        rawPredictionCol="rawPrediction",
+        metricName="areaUnderROC",
+    )
+    pr_eval = BinaryClassificationEvaluator(
+        labelCol="label",
+        rawPredictionCol="rawPrediction",
+        metricName="areaUnderPR",
+    )
+    roc_auc = float(roc_eval.evaluate(preds))
+    pr_auc = float(pr_eval.evaluate(preds))
 
-    X_min = X[idx_min]
-    scaler = StandardScaler()
-    X_min_scaled = scaler.fit_transform(X_min)
+    cm = preds.agg(
+        F.sum(F.when((F.col("label") == 0.0) & (F.col("prediction") == 0.0), 1).otherwise(0)).alias("tn"),
+        F.sum(F.when((F.col("label") == 0.0) & (F.col("prediction") == 1.0), 1).otherwise(0)).alias("fp"),
+        F.sum(F.when((F.col("label") == 1.0) & (F.col("prediction") == 0.0), 1).otherwise(0)).alias("fn"),
+        F.sum(F.when((F.col("label") == 1.0) & (F.col("prediction") == 1.0), 1).otherwise(0)).alias("tp"),
+    ).collect()[0]
 
-    k_eff = min(k, len(idx_min) - 1)
-    nn = NearestNeighbors(n_neighbors=k_eff + 1).fit(X_min_scaled)
-    _, neighbors = nn.kneighbors(X_min_scaled)
-    neighbors = neighbors[:, 1:]  # exclude self
+    tn = int(cm["tn"] or 0)
+    fp = int(cm["fp"] or 0)
+    fn = int(cm["fn"] or 0)
+    tp = int(cm["tp"] or 0)
 
-    base_choices = rng.integers(0, len(idx_min), size=n_needed)
-    nbr_cols = rng.integers(0, k_eff, size=n_needed)
-    nbr_choices = neighbors[base_choices, nbr_cols]
-    alphas = rng.uniform(0.0, 1.0, size=(n_needed, 1))
+    total = tn + fp + fn + tp
+    accuracy = (tp + tn) / total if total > 0 else 0.0
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
 
-    X_syn = X_min[base_choices] + alphas * (X_min[nbr_choices] - X_min[base_choices])
-    y_syn = np.ones(n_needed, dtype=y.dtype)
-
-    X_out = np.vstack([X, X_syn])
-    y_out = np.concatenate([y, y_syn])
-    perm = rng.permutation(len(y_out))
-    return X_out[perm], y_out[perm]
-
-
-def build_models(strategy: str, seed: int) -> dict[str, Any]:
-    cw = "balanced" if strategy == "class_weight" else None
     return {
-        "LogisticRegression": Pipeline([
-            ("scaler", StandardScaler()),
-            ("clf", LogisticRegression(max_iter=1000, class_weight=cw, random_state=seed)),
-        ]),
-        "RandomForest": RandomForestClassifier(
-            n_estimators=300,
-            class_weight=cw,
-            random_state=seed,
-            n_jobs=-1,
-        ),
-        "HistGradientBoosting": HistGradientBoostingClassifier(
-            max_iter=200,
-            class_weight=cw,
-            random_state=seed,
-        ),
+        "accuracy": float(accuracy),
+        "precision_bad": float(precision),
+        "recall_bad": float(recall),
+        "f1_bad": float(f1),
+        "roc_auc": roc_auc,
+        "pr_auc": pr_auc,
+        "tn": tn,
+        "fp": fp,
+        "fn": fn,
+        "tp": tp,
     }
+
+
+def format_results_table(rows: list[dict[str, Any]]) -> str:
+    cols = [
+        ("model", "s"),
+        ("accuracy", ".4f"),
+        ("precision_bad", ".4f"),
+        ("recall_bad", ".4f"),
+        ("f1_bad", ".4f"),
+        ("pr_auc", ".4f"),
+        ("roc_auc", ".4f"),
+        ("tn", "d"),
+        ("fp", "d"),
+        ("fn", "d"),
+        ("tp", "d"),
+    ]
+    formatted = [[format(row[name], fmt) for name, fmt in cols] for row in rows]
+    headers = [name for name, _ in cols]
+    widths = [
+        max(len(headers[i]), *(len(r[i]) for r in formatted))
+        for i in range(len(cols))
+    ]
+    lines = ["  ".join(headers[i].rjust(widths[i]) for i in range(len(cols)))]
+    for r in formatted:
+        lines.append("  ".join(r[i].rjust(widths[i]) for i in range(len(cols))))
+    return "\n".join(lines)
 
 
 def main() -> int:
     args = parse_args()
-    df = pd.read_csv(args.input).sort_values("window_id").reset_index(drop=True)
 
-    feature_cols = [
-        f"imu{imu}_{metric}"
-        for imu in range(3)
-        for metric in IMU_SIGNAL_METRICS
-        if f"imu{imu}_{metric}" in df.columns
-    ]
-    if not feature_cols:
-        raise ValueError("No IMU feature columns found.")
-
-    X_raw = df[feature_cols].to_numpy(dtype=float)
-    y = df["binary_label"].astype(int).to_numpy()
-
-    split_idx = int(len(df) * args.train_frac)
-    X_train_raw, X_test_raw = X_raw[:split_idx], X_raw[split_idx:]
-    y_train, y_test = y[:split_idx], y[split_idx:]
-
-    # Fit imputer strictly on train
-    imputer = SimpleImputer(strategy="median")
-    X_train_base = imputer.fit_transform(X_train_raw)
-    X_test = imputer.transform(X_test_raw)
-
-    print(f"Dataset        : {args.input} ({len(df)} windows, {len(feature_cols)} IMU features)")
-    print(
-        f"Chrono Train   : {len(y_train)} rows "
-        f"(STABLE={(y_train == 0).sum()}, NOT_STABLE={(y_train == 1).sum()}, "
-        f"NOT_STABLE%={(y_train == 1).mean() * 100:.2f}%)"
+    spark = (
+        SparkSession.builder
+        .appName("UAV-IMU-Flight-Quality-RandomForest")
+        .getOrCreate()
     )
-    print(
-        f"Chrono Test    : {len(y_test)} rows "
-        f"(STABLE={(y_test == 0).sum()}, NOT_STABLE={(y_test == 1).sum()}, "
-        f"NOT_STABLE%={(y_test == 1).mean() * 100:.2f}%)"
-    )
-    print(
-        f"Split boundary : train window_id <= {int(df.loc[split_idx - 1, 'window_id'])}, "
-        f"test window_id >= {int(df.loc[split_idx, 'window_id'])}\n"
-    )
+    spark.sparkContext.setLogLevel("ERROR")
 
-    strategies = ["baseline", "class_weight", "random_oversample", "smote_oversample"]
-    rows: list[dict[str, Any]] = []
+    try:
+        raw_df = load_dataset(spark, args.input, args.input_format)
 
-    for strategy in strategies:
-        if strategy == "random_oversample":
-            X_tr, y_tr = random_oversample(X_train_base, y_train, seed=args.seed)
-        elif strategy == "smote_oversample":
-            X_tr, y_tr = smote_oversample(X_train_base, y_train, seed=args.seed)
-        else:
-            X_tr, y_tr = X_train_base, y_train
+        feature_cols = [
+            f"imu{imu}_{metric}"
+            for imu in range(3)
+            for metric in IMU_SIGNAL_METRICS
+            if f"imu{imu}_{metric}" in raw_df.columns
+        ]
+        if not feature_cols:
+            raise ValueError("No IMU feature columns found.")
+        if "binary_label" not in raw_df.columns or "window_id" not in raw_df.columns:
+            raise ValueError("Dataset must contain 'window_id' and 'binary_label' columns.")
 
-        models = build_models(strategy, seed=args.seed)
-        for model_name, model in models.items():
-            model.fit(X_tr, y_tr)
-            y_pred = model.predict(X_test)
-            y_prob = model.predict_proba(X_test)[:, 1]
-            tn, fp, fn, tp = confusion_matrix(y_test, y_pred, labels=[0, 1]).ravel()
-
-            rows.append({
-                "model": model_name,
-                "strategy": strategy,
-                "train_n": int(len(y_tr)),
-                "train_bad": int((y_tr == 1).sum()),
-                "accuracy": float(accuracy_score(y_test, y_pred)),
-                "precision_bad": float(precision_score(y_test, y_pred, zero_division=0)),
-                "recall_bad": float(recall_score(y_test, y_pred, zero_division=0)),
-                "f1_bad": float(f1_score(y_test, y_pred, zero_division=0)),
-                "roc_auc": float(roc_auc_score(y_test, y_prob)),
-                "pr_auc": float(average_precision_score(y_test, y_prob)),
-                "tn": int(tn),
-                "fp": int(fp),
-                "fn": int(fn),
-                "tp": int(tp),
-            })
-
-    res_df = pd.DataFrame(rows)
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    csv_out = args.out_dir / "benchmark_sampling_results.csv"
-    json_out = args.out_dir / "benchmark_sampling_results.json"
-    res_df.to_csv(csv_out, index=False)
-    with json_out.open("w", encoding="utf-8") as f:
-        json.dump(
-            {
-                "input": str(args.input),
-                "feature_cols": feature_cols,
-                "train_rows": int(len(y_train)),
-                "test_rows": int(len(y_test)),
-                "train_bad": int((y_train == 1).sum()),
-                "test_bad": int((y_test == 1).sum()),
-                "results": rows,
-            },
-            f,
-            indent=2,
+        df = (
+            raw_df.filter(F.col("binary_label").isNotNull())
+            .select(
+                F.col("window_id").cast("long").alias("window_id"),
+                *[F.col(c).cast("double").alias(c) for c in feature_cols],
+                F.col("binary_label").cast("double").alias("label"),
+            )
         )
 
-    display_cols = [
-        "model", "strategy", "precision_bad", "recall_bad", "f1_bad", "pr_auc", "roc_auc", "fp", "fn", "tp"
-    ]
-    print(res_df[display_cols].to_string(index=False, float_format=lambda v: f"{v:.4f}"))
-    print(f"\nSaved: {csv_out}")
-    print(f"Saved: {json_out}")
-    return 0
+        w = Window.orderBy(F.col("window_id").asc())
+        indexed = df.withColumn("_row_num", F.row_number().over(w))
+        total_rows = indexed.count()
+        if total_rows < 2:
+            raise ValueError(f"Not enough labelled rows to split: {total_rows}")
+
+        split_idx = int(total_rows * args.train_frac)
+        train_raw = indexed.filter(F.col("_row_num") <= split_idx).drop("_row_num")
+        test_raw = indexed.filter(F.col("_row_num") > split_idx).drop("_row_num")
+
+        # Fit median imputer strictly on train
+        imputed_cols = [f"{c}__imp" for c in feature_cols]
+        imputer = Imputer(
+            strategy="median",
+            inputCols=feature_cols,
+            outputCols=imputed_cols,
+        )
+        imputer_model = imputer.fit(train_raw)
+        train_df = (
+            imputer_model.transform(train_raw)
+            .select("window_id", *imputed_cols, "label")
+            .cache()
+        )
+        test_df = (
+            imputer_model.transform(test_raw)
+            .select("window_id", *imputed_cols, "label")
+            .cache()
+        )
+
+        train_stats = train_df.agg(
+            F.count("*").alias("n"),
+            F.sum(F.when(F.col("label") == 0.0, 1).otherwise(0)).alias("n_stable"),
+            F.sum(F.when(F.col("label") == 1.0, 1).otherwise(0)).alias("n_bad"),
+            F.max("window_id").alias("max_wid"),
+        ).collect()[0]
+        test_stats = test_df.agg(
+            F.count("*").alias("n"),
+            F.sum(F.when(F.col("label") == 0.0, 1).otherwise(0)).alias("n_stable"),
+            F.sum(F.when(F.col("label") == 1.0, 1).otherwise(0)).alias("n_bad"),
+            F.min("window_id").alias("min_wid"),
+        ).collect()[0]
+
+        n_train = int(train_stats["n"])
+        n_train_stable = int(train_stats["n_stable"])
+        n_train_bad = int(train_stats["n_bad"])
+        n_test = int(test_stats["n"])
+        n_test_stable = int(test_stats["n_stable"])
+        n_test_bad = int(test_stats["n_bad"])
+
+        print(f"Dataset        : {args.input} ({total_rows} windows, {len(feature_cols)} IMU features)")
+        print(
+            f"Chrono Train   : {n_train} rows "
+            f"(STABLE={n_train_stable}, NOT_STABLE={n_train_bad}, "
+            f"NOT_STABLE%={(n_train_bad / n_train) * 100:.2f}%)"
+        )
+        print(
+            f"Chrono Test    : {n_test} rows "
+            f"(STABLE={n_test_stable}, NOT_STABLE={n_test_bad}, "
+            f"NOT_STABLE%={(n_test_bad / n_test) * 100:.2f}%)"
+        )
+        print(
+            f"Split boundary : train window_id <= {int(train_stats['max_wid'])}, "
+            f"test window_id >= {int(test_stats['min_wid'])}\n"
+        )
+
+        pipeline = Pipeline(stages=[
+            VectorAssembler(
+                inputCols=imputed_cols,
+                outputCol="features",
+                handleInvalid="keep",
+            ),
+            RandomForestClassifier(
+                featuresCol="features",
+                labelCol="label",
+                numTrees=args.rf_trees,
+                seed=args.seed,
+            ),
+        ])
+
+        model = pipeline.fit(train_df)
+        preds = model.transform(test_df)
+        metrics = evaluate_predictions(preds)
+
+        row = {
+            "model": "RandomForest",
+            "train_n": n_train,
+            "train_bad": n_train_bad,
+            "test_n": n_test,
+            "test_bad": n_test_bad,
+            **metrics,
+        }
+        print(format_results_table([row]))
+
+        if args.output:
+            mode = "overwrite" if args.overwrite else "error"
+            out_root = args.output.rstrip("/")
+            res_df = spark.createDataFrame([row])
+            csv_out = f"{out_root}/metrics_csv"
+            json_out = f"{out_root}/metrics_json"
+            pred_out = f"{out_root}/predictions_csv"
+
+            res_df.coalesce(1).write.mode(mode).option("header", True).csv(csv_out)
+            res_df.coalesce(1).write.mode(mode).json(json_out)
+
+            pred_export = preds.select(
+                F.col("window_id"),
+                F.col("label").cast("int").alias("binary_label"),
+                F.when(F.col("label") == 1.0, F.lit("NOT_STABLE"))
+                .otherwise(F.lit("STABLE"))
+                .alias("actual_quality_label"),
+                F.col("prediction").cast("int").alias("predicted_binary_label"),
+                F.when(F.col("prediction") == 1.0, F.lit("NOT_STABLE"))
+                .otherwise(F.lit("STABLE"))
+                .alias("predicted_quality_label"),
+                vector_to_array(F.col("probability"))[1].alias("prob_not_stable"),
+            )
+            pred_export.orderBy("window_id").coalesce(1).write.mode(mode).option("header", True).csv(pred_out)
+
+            print(f"\nSaved CSV  : {csv_out}")
+            print(f"Saved JSON : {json_out}")
+            print(f"Saved Pred : {pred_out}")
+
+        train_df.unpersist()
+        test_df.unpersist()
+        return 0
+    finally:
+        spark.stop()
 
 
 if __name__ == "__main__":
