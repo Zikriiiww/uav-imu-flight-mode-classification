@@ -1,0 +1,2 @@
+accuracy,f1_bad,fn,fp,model,pr_auc,precision_bad,recall_bad,roc_auc,test_bad,test_n,tn,tp,train_bad,train_n
+0.9768339768339769,0.9433962264150944,5,1,RandomForest,0.9878722756809677,0.9803921568627451,0.9090909090909091,0.9959893048128342,55,259,203,50,290,1033
